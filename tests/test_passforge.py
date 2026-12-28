@@ -48,3 +48,54 @@ class TestStrength(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPin(unittest.TestCase):
+    def test_pin_length_and_digits(self):
+        pin = passforge.generate_pin(6)
+        self.assertEqual(len(pin), 6)
+        self.assertTrue(pin.isdigit())
+
+    def test_pin_never_trivial(self):
+        for _ in range(200):
+            pin = passforge.generate_pin(6)
+            self.assertGreater(len(set(pin)), 1)
+            self.assertNotEqual(pin[:3], pin[3:])
+
+    def test_pin_too_short(self):
+        with self.assertRaises(ValueError):
+            passforge.generate_pin(3)
+
+
+class TestPatternsAndCrackTime(unittest.TestCase):
+    def test_keyboard_walk_flagged(self):
+        self.assertTrue(passforge.find_patterns("Qwerty123!x"))
+
+    def test_run_flagged(self):
+        self.assertTrue(passforge.find_patterns("abcdEFGH9!"))
+
+    def test_random_not_flagged(self):
+        self.assertEqual(passforge.find_patterns("Xk9#mQ2$vL8!pR4&"), [])
+
+    def test_crack_time_weak_vs_strong(self):
+        self.assertEqual(passforge.crack_time_estimate("abc"), "under a second")
+        self.assertIn("year", passforge.crack_time_estimate("Xk9#mQ2$vL8!pR4&zW7@"))
+
+    def test_pattern_lowers_score(self):
+        score, _, tips = passforge.check_strength("Qwerty123456!")
+        self.assertLessEqual(score, 2)
+        self.assertTrue(any("keyboard" in t for t in tips))
+
+
+class TestWordlist(unittest.TestCase):
+    def test_custom_wordlist(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
+            fh.write("# comment\n" + "\n".join(
+                ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"]))
+            path = fh.name
+        words = passforge.load_wordlist(path)
+        self.assertEqual(len(words), 8)
+        phrase = passforge.generate_passphrase(words=3, add_number=False, wordlist=words)
+        for part in phrase.split("-"):
+            self.assertIn(part.lower(), words)
