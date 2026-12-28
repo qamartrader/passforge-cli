@@ -11,13 +11,22 @@ Examples:
     python passforge.py generate --no-symbols
     python passforge.py passphrase --words 5
     python passforge.py check "my-password-here"
+    python passforge.py pin --length 6
+    python passforge.py generate --copy --clear-after 30
+    python passforge.py generate --json
 """
 
 import argparse
+import json
 import math
+import os
 import secrets
 import string
+import subprocess
 import sys
+import time
+
+__version__ = "1.1.0"
 
 # A small built-in word list for passphrases (easy to type, easy to remember).
 WORDS = [
@@ -83,17 +92,141 @@ def generate_password(length=16, use_symbols=True, use_digits=True,
     return "".join(chars)
 
 
-def generate_passphrase(words=4, separator="-", capitalize=True, add_number=True):
+def generate_passphrase(words=4, separator="-", capitalize=True, add_number=True, wordlist=None):
     """Return a memorable passphrase like 'Amber-Falcon-River-42'."""
     if words < 2:
         raise ValueError("words must be at least 2")
-    chosen = [secrets.choice(WORDS) for _ in range(words)]
+    chosen = [secrets.choice(wordlist or WORDS) for _ in range(words)]
     if capitalize:
         chosen = [w.capitalize() for w in chosen]
     phrase = separator.join(chosen)
     if add_number:
         phrase += separator + str(secrets.randbelow(90) + 10)
     return phrase
+
+
+def generate_pin(length=6):
+    """Return a numeric PIN that is never trivial (all-same, straight run,
+    or a repeated block like 121212)."""
+    if length < 4:
+        raise ValueError("PIN length must be at least 4")
+    while True:
+        pin = "".join(secrets.choice(string.digits) for _ in range(length))
+        if len(set(pin)) == 1:
+            continue
+        digits = [int(c) for c in pin]
+        if all(digits[i + 1] - digits[i] == 1 for i in range(length - 1)):
+            continue
+        if all(digits[i + 1] - digits[i] == -1 for i in range(length - 1)):
+            continue
+        if length % 2 == 0 and pin[: length // 2] == pin[length // 2:]:
+            continue
+        return pin
+
+
+def load_wordlist(path):
+    """Load a custom passphrase word list: one word per line, # = comment."""
+    words = []
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            word = line.strip()
+            if word and not word.startswith("#"):
+                words.append(word)
+    if len(words) < 8:
+        raise ValueError("word list needs at least 8 words")
+    return words
+
+
+KEYBOARD_ROWS = ["qwertyuiop", "asdfghjkl", "zxcvbnm", "1234567890"]
+
+
+def find_patterns(password):
+    """Spot guessable patterns entropy alone misses: runs, keyboard walks,
+    and repeated blocks. Returns a list of human-readable warnings."""
+    warnings = []
+    low = password.lower()
+    for i in range(len(low) - 3):
+        chunk = low[i:i + 4]
+        if chunk.isalnum() and all(ord(chunk[j + 1]) - ord(chunk[j]) == 1 for j in range(3)):
+            warnings.append(f"Contains a straight run ('{chunk}') - attackers try those first.")
+            break
+    for row in KEYBOARD_ROWS:
+        for i in range(len(row) - 3):
+            if row[i:i + 4] in low or row[i:i + 4][::-1] in low:
+                warnings.append("Contains a keyboard walk (like 'qwerty') - very guessable.")
+                return warnings
+    for size in (2, 3, 4):
+        if len(password) >= size * 3:
+            block = password[:size]
+            if block * (len(password) // size) == password[: size * (len(password) // size)]:
+                warnings.append("Repeats the same block over and over.")
+                break
+    return warnings
+
+
+def crack_time_estimate(password):
+    """Rough time to brute-force at 10 billion guesses/sec (fast offline
+    hash, modern GPU rig). Returns a human-readable string."""
+    bits = entropy_bits(password)
+    if find_patterns(password):
+        bits = max(bits - 30, 0)
+    seconds = (2 ** max(bits - 1, 0)) / 1e10
+    if seconds < 1:
+        return "under a second"
+    units = [("year", 365.25 * 24 * 3600), ("day", 24 * 3600),
+             ("hour", 3600), ("minute", 60), ("second", 1)]
+    for name, size in units:
+        if seconds >= size:
+            value = seconds / size
+            if value >= 1e12:
+                return f"{value:.1e} {name}s"
+            return f"about {value:,.0f} {name}{'s' if value != 1 else ''}"
+    return "under a second"
+
+
+def copy_to_clipboard(text):
+    """Copy via the platform clipboard tool (stdlib only, no dependency).
+    Returns True on success."""
+    if sys.platform.startswith("win"):
+        cmd = ["clip"]
+    elif sys.platform == "darwin":
+        cmd = ["pbcopy"]
+    elif os.environ.get("WAYLAND_DISPLAY"):
+        cmd = ["wl-copy"]
+    else:
+        cmd = ["xclip", "-selection", "clipboard"]
+    try:
+        subprocess.run(cmd, input=text.encode(), check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    except (OSError, subprocess.CalledProcessError):
+        # Linux fallback chain
+        for alt in (["xsel", "--clipboard", "--input"], ["wl-copy"]):
+            try:
+                subprocess.run(alt, input=text.encode(), check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return True
+            except (OSError, subprocess.CalledProcessError):
+                continue
+        return False
+
+
+def copy_with_auto_clear(text, clear_after=0):
+    """Copy, then optionally wipe the clipboard after N seconds so the
+    secret does not sit there for every app to read."""
+    if not copy_to_clipboard(text):
+        print("warning: no clipboard tool found, copy it manually", file=sys.stderr)
+        return False
+    print("copied to clipboard", file=sys.stderr)
+    if clear_after and clear_after > 0:
+        print(f"clipboard clears in {clear_after}s (Ctrl+C to keep it)", file=sys.stderr)
+        try:
+            time.sleep(clear_after)
+            copy_to_clipboard("")
+            print("clipboard cleared", file=sys.stderr)
+        except KeyboardInterrupt:
+            print("kept on clipboard", file=sys.stderr)
+    return True
 
 
 def entropy_bits(password):
@@ -130,7 +263,11 @@ def check_strength(password):
     if len(set(password)) <= 3:
         tips.append("Avoid repeating the same few characters.")
 
+    pattern_warnings = find_patterns(password)
+    tips.extend(pattern_warnings)
     bits = entropy_bits(password)
+    if pattern_warnings:
+        bits = max(bits - 30, 0)  # patterns slash real-world strength
     if bits < 28:
         score, label = 0, "Very weak"
     elif bits < 45:
@@ -159,35 +296,82 @@ def main(argv=None):
     gen.add_argument("--no-upper", action="store_true", help="Lowercase only (plus digits/symbols)")
     gen.add_argument("--avoid-ambiguous", action="store_true",
                      help="Skip look-alike characters (l, I, 1, O, 0)")
+    gen.add_argument("--copy", action="store_true", help="Copy the first result to the clipboard")
+    gen.add_argument("--clear-after", type=int, default=0, metavar="SECONDS",
+                     help="Wipe the clipboard after N seconds (with --copy)")
+    gen.add_argument("--json", action="store_true", help="Machine-readable JSON output")
 
     phrase = sub.add_parser("passphrase", help="Generate a memorable passphrase")
     phrase.add_argument("--words", type=int, default=4, help="Number of words (default 4)")
     phrase.add_argument("--count", type=int, default=1, help="How many to generate (default 1)")
     phrase.add_argument("--separator", default="-", help="Word separator (default '-')")
+    phrase.add_argument("--wordlist", metavar="FILE",
+                        help="Custom word list file (one word per line)")
+    phrase.add_argument("--copy", action="store_true", help="Copy the first result to the clipboard")
+    phrase.add_argument("--clear-after", type=int, default=0, metavar="SECONDS",
+                        help="Wipe the clipboard after N seconds (with --copy)")
+    phrase.add_argument("--json", action="store_true", help="Machine-readable JSON output")
+
+    pin = sub.add_parser("pin", help="Generate a non-trivial numeric PIN")
+    pin.add_argument("--length", type=int, default=6, help="PIN length (default 6)")
+    pin.add_argument("--count", type=int, default=1, help="How many to generate (default 1)")
+    pin.add_argument("--copy", action="store_true", help="Copy the first result to the clipboard")
+    pin.add_argument("--clear-after", type=int, default=0, metavar="SECONDS",
+                     help="Wipe the clipboard after N seconds (with --copy)")
+    pin.add_argument("--json", action="store_true", help="Machine-readable JSON output")
 
     check = sub.add_parser("check", help="Check the strength of a password")
     check.add_argument("password", help="The password to check (quote it)")
+    check.add_argument("--json", action="store_true", help="Machine-readable JSON output")
 
+    parser.add_argument("--version", action="version", version=f"PassForge {__version__}")
     args = parser.parse_args(argv)
 
-    if args.command == "generate":
-        for _ in range(args.count):
-            print(generate_password(
+    def emit(results, kind):
+        if getattr(args, "json", False):
+            print(json.dumps({"tool": "passforge", "version": __version__,
+                              "type": kind, "results": results}))
+        else:
+            for item in results:
+                print(item)
+        if getattr(args, "copy", False) and results:
+            copy_with_auto_clear(results[0], getattr(args, "clear_after", 0))
+
+    try:
+        if args.command == "generate":
+            emit([generate_password(
                 length=args.length,
                 use_symbols=not args.no_symbols,
                 use_digits=not args.no_digits,
                 use_upper=not args.no_upper,
                 avoid_ambiguous=args.avoid_ambiguous,
-            ))
-    elif args.command == "passphrase":
-        for _ in range(args.count):
-            print(generate_passphrase(words=args.words, separator=args.separator))
-    elif args.command == "check":
-        score, label, tips = check_strength(args.password)
-        bar = "#" * (score + 1) + "-" * (4 - score)
-        print(f"Strength: [{bar}] {label}  (~{entropy_bits(args.password):.0f} bits of entropy)")
-        for tip in tips:
-            print(f"  tip: {tip}")
+            ) for _ in range(args.count)], "password")
+        elif args.command == "passphrase":
+            wordlist = load_wordlist(args.wordlist) if args.wordlist else None
+            emit([generate_passphrase(words=args.words, separator=args.separator,
+                                      wordlist=wordlist)
+                  for _ in range(args.count)], "passphrase")
+        elif args.command == "pin":
+            emit([generate_pin(length=args.length) for _ in range(args.count)], "pin")
+        elif args.command == "check":
+            score, label, tips = check_strength(args.password)
+            bits = entropy_bits(args.password)
+            crack = crack_time_estimate(args.password)
+            if args.json:
+                print(json.dumps({"tool": "passforge", "version": __version__,
+                                  "score": score, "label": label,
+                                  "entropy_bits": round(bits, 1),
+                                  "crack_time_offline_fast_hash": crack,
+                                  "tips": tips}))
+            else:
+                bar = "#" * (score + 1) + "-" * (4 - score)
+                print(f"Strength: [{bar}] {label}  (~{bits:.0f} bits of entropy)")
+                print(f"Offline crack time (fast hash): {crack}")
+                for tip in tips:
+                    print(f"  tip: {tip}")
+    except (ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     return 0
 
 

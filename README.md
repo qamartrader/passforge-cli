@@ -30,6 +30,19 @@ python passforge.py passphrase --words 5
 
 # Check how strong an existing password is
 python passforge.py check "your-password-here"
+
+# A non-trivial numeric PIN (never 123456 / 111111 / 121212)
+python passforge.py pin --length 6
+
+# Copy straight to the clipboard, wiped automatically after 30 seconds
+python passforge.py generate --copy --clear-after 30
+
+# Machine-readable output for scripts
+python passforge.py generate --json
+python passforge.py check --json "your-password-here"
+
+# Passphrase from your own word list (one word per line)
+python passforge.py passphrase --wordlist my-words.txt
 ```
 
 ## Why PassForge?
@@ -40,7 +53,18 @@ python passforge.py check "your-password-here"
 - **Passphrases that stick** — four to six random words beat a short,
   complicated password for both memory and strength.
 - **Honest strength check** — entropy estimate in bits, a clear label,
-  and practical tips. Common passwords are flagged instantly.
+  an offline crack-time estimate, and practical tips. Common passwords
+  are flagged instantly, and guessable patterns entropy alone misses —
+  keyboard walks (`qwerty`), straight runs (`abcd`, `1234`), repeated
+  blocks — slash the score with a clear warning.
+- **Clipboard with auto-clear** — `--copy --clear-after 30` puts the
+  secret on your clipboard and wipes it 30 seconds later, so it does
+  not sit there for every app to read. Works on Windows, macOS and
+  Linux (Wayland/X11) with no extra installs.
+- **PINs that are not a joke** — `pin` never returns all-same digits,
+  straight runs, or repeated blocks.
+- **Script-friendly** — `--json` on every command, `--version`, and
+  custom passphrase word lists with `--wordlist`.
 - **Zero dependencies** — one file, standard library only.
 
 ## Options
@@ -55,6 +79,9 @@ python passforge.py check "your-password-here"
 | `--no-digits` | No digits |
 | `--no-upper` | No uppercase letters |
 | `--avoid-ambiguous` | Skip `l I 1 O 0` |
+| `--copy` | Copy the first result to the clipboard |
+| `--clear-after N` | Wipe the clipboard after N seconds (with `--copy`) |
+| `--json` | Machine-readable JSON output |
 
 ### `passphrase`
 
@@ -63,6 +90,8 @@ python passforge.py check "your-password-here"
 | `--words N` | Number of words (default 4) |
 | `--count N` | Generate N passphrases |
 | `--separator S` | Word separator (default `-`) |
+| `--wordlist FILE` | Custom word list, one word per line (`#` = comment) |
+| `--copy` / `--clear-after N` / `--json` | As above |
 
 ### `check`
 
@@ -73,6 +102,13 @@ python passforge.py check "hunter2"
 #   ...
 ```
 
+### `pin`
+
+```bash
+python passforge.py pin --length 6 --count 3
+# 498832  (never 123456, 111111 or 121212)
+```
+
 ## Tests
 
 ```bash
@@ -81,10 +117,12 @@ python -m unittest discover -s tests
 
 ## Roadmap
 
-- [ ] Copy to clipboard (`--copy`)
-- [ ] PIN generator
+- [x] Copy to clipboard with auto-clear (`--copy --clear-after`)
+- [x] PIN generator (`pin`)
+- [x] Custom word list for passphrases (`--wordlist`)
+- [x] JSON output for scripts (`--json`)
 - [ ] Bulk generation to a file
-- [ ] Custom word list for passphrases
+- [ ] Optional breach check (k-anonymity, password never leaves the PC)
 
 ## License
 
