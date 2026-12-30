@@ -37,6 +37,9 @@ python passforge.py pin --length 6
 # Copy straight to the clipboard, wiped automatically after 30 seconds
 python passforge.py generate --copy --clear-after 30
 
+# Site refuses some characters? Exclude them; --no-repeat = all different
+python passforge.py generate --exclude '@#"' --no-repeat
+
 # Machine-readable output for scripts
 python passforge.py generate --json
 python passforge.py check --json "your-password-here"
@@ -61,6 +64,10 @@ python passforge.py passphrase --wordlist my-words.txt
   secret on your clipboard and wipes it 30 seconds later, so it does
   not sit there for every app to read. Works on Windows, macOS and
   Linux (Wayland/X11) with no extra installs.
+- **Fits site rules** — `--exclude '@#"'` keeps refused characters out
+  entirely, and `--no-repeat` makes every character different while still
+  covering lowercase, uppercase, digits and symbols. Excluding a whole
+  pool is refused with a clear error instead of a silently weaker password.
 - **PINs that are not a joke** — `pin` never returns all-same digits,
   straight runs, or repeated blocks.
 - **Script-friendly** — `--json` on every command, `--version`, and
@@ -79,6 +86,8 @@ python passforge.py passphrase --wordlist my-words.txt
 | `--no-digits` | No digits |
 | `--no-upper` | No uppercase letters |
 | `--avoid-ambiguous` | Skip `l I 1 O 0` |
+| `--exclude CHARS` | Characters a site refuses; never appear |
+| `--no-repeat` | Every character different |
 | `--copy` | Copy the first result to the clipboard |
 | `--clear-after N` | Wipe the clipboard after N seconds (with `--copy`) |
 | `--json` | Machine-readable JSON output |
@@ -121,6 +130,7 @@ python -m unittest discover -s tests
 - [x] PIN generator (`pin`)
 - [x] Custom word list for passphrases (`--wordlist`)
 - [x] JSON output for scripts (`--json`)
+- [x] Site-rule passwords (`--exclude`, `--no-repeat`)
 - [ ] Bulk generation to a file
 - [ ] Optional breach check (k-anonymity, password never leaves the PC)
 

@@ -14,6 +14,7 @@ Examples:
     python passforge.py pin --length 6
     python passforge.py generate --copy --clear-after 30
     python passforge.py generate --json
+    python passforge.py generate --exclude '@#"' --no-repeat
 """
 
 import argparse
@@ -26,7 +27,7 @@ import subprocess
 import sys
 import time
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 # A small built-in word list for passphrases (easy to type, easy to remember).
 WORDS = [
@@ -68,8 +69,13 @@ COMMON_PASSWORDS = {
 
 
 def generate_password(length=16, use_symbols=True, use_digits=True,
-                      use_upper=True, avoid_ambiguous=False):
-    """Return a cryptographically secure random password."""
+                      use_upper=True, avoid_ambiguous=False,
+                      exclude="", no_repeat=False):
+    """Return a cryptographically secure random password.
+
+    exclude: characters a site refuses (e.g. quotes or @) - they never appear.
+    no_repeat: every character is different, still covering every pool.
+    """
     if length < 4:
         raise ValueError("length must be at least 4")
     pools = [string.ascii_lowercase]
@@ -80,14 +86,26 @@ def generate_password(length=16, use_symbols=True, use_digits=True,
     if use_symbols:
         pools.append("!@#$%^&*()-_=+[]{}<>?")
 
+    banned = set(exclude or "")
     if avoid_ambiguous:
-        ambiguous = set("lI1O0o")
-        pools = ["".join(c for c in pool if c not in ambiguous) for pool in pools]
+        banned |= set("lI1O0o")
+    if banned:
+        pools = ["".join(c for c in pool if c not in banned) for pool in pools]
+    if any(not pool for pool in pools):
+        raise ValueError("exclude removes every character from a required pool; "
+                         "turn that pool off or exclude fewer characters")
+    alphabet = "".join(pools)
+    if no_repeat and length > len(alphabet):
+        raise ValueError(f"no-repeat length {length} exceeds the {len(alphabet)} "
+                         "available characters")
 
     # Guarantee at least one character from every selected pool.
     chars = [secrets.choice(pool) for pool in pools]
-    alphabet = "".join(pools)
-    chars += [secrets.choice(alphabet) for _ in range(length - len(chars))]
+    if no_repeat:
+        rest = [c for c in alphabet if c not in chars]
+        chars += secrets.SystemRandom().sample(rest, length - len(chars))
+    else:
+        chars += [secrets.choice(alphabet) for _ in range(length - len(chars))]
     secrets.SystemRandom().shuffle(chars)
     return "".join(chars)
 
@@ -296,6 +314,10 @@ def main(argv=None):
     gen.add_argument("--no-upper", action="store_true", help="Lowercase only (plus digits/symbols)")
     gen.add_argument("--avoid-ambiguous", action="store_true",
                      help="Skip look-alike characters (l, I, 1, O, 0)")
+    gen.add_argument("--exclude", default="", metavar="CHARS",
+                     help="Characters a site refuses; they never appear, e.g. --exclude '@#\"'")
+    gen.add_argument("--no-repeat", action="store_true",
+                     help="Every character different, still covering every pool")
     gen.add_argument("--copy", action="store_true", help="Copy the first result to the clipboard")
     gen.add_argument("--clear-after", type=int, default=0, metavar="SECONDS",
                      help="Wipe the clipboard after N seconds (with --copy)")
@@ -345,6 +367,7 @@ def main(argv=None):
                 use_digits=not args.no_digits,
                 use_upper=not args.no_upper,
                 avoid_ambiguous=args.avoid_ambiguous,
+                exclude=args.exclude, no_repeat=args.no_repeat,
             ) for _ in range(args.count)], "password")
         elif args.command == "passphrase":
             wordlist = load_wordlist(args.wordlist) if args.wordlist else None

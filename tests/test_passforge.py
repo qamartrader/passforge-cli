@@ -25,6 +25,28 @@ class TestGenerate(unittest.TestCase):
         pw = passforge.generate_password(64, avoid_ambiguous=True)
         self.assertFalse(set(pw) & set("lI1O0o"))
 
+    def test_exclude_never_appears(self):
+        for _ in range(50):
+            pw = passforge.generate_password(24, exclude="@#$abcXYZ09")
+            self.assertFalse(set(pw) & set("@#$abcXYZ09"))
+            self.assertTrue(any(c.isdigit() for c in pw))
+
+    def test_exclude_emptying_pool_raises(self):
+        with self.assertRaises(ValueError):
+            passforge.generate_password(16, exclude="0123456789")
+
+    def test_no_repeat_all_different_with_coverage(self):
+        pw = passforge.generate_password(20, no_repeat=True)
+        self.assertEqual(len(set(pw)), 20)
+        self.assertTrue(any(c.islower() for c in pw))
+        self.assertTrue(any(c.isupper() for c in pw))
+        self.assertTrue(any(c.isdigit() for c in pw))
+        self.assertTrue(any(not c.isalnum() for c in pw))
+
+    def test_no_repeat_too_long_raises(self):
+        with self.assertRaises(ValueError):
+            passforge.generate_password(200, no_repeat=True)
+
     def test_too_short(self):
         with self.assertRaises(ValueError):
             passforge.generate_password(3)
