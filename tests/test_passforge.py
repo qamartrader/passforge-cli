@@ -121,3 +121,32 @@ class TestWordlist(unittest.TestCase):
         phrase = passforge.generate_passphrase(words=3, add_number=False, wordlist=words)
         for part in phrase.split("-"):
             self.assertIn(part.lower(), words)
+
+
+class TestAuditAndLeet(unittest.TestCase):
+    def test_leet_common_is_very_weak(self):
+        score, _, tips = passforge.check_strength("P@ssw0rd!")
+        self.assertEqual(score, 0)
+        self.assertTrue(any("leet" in t for t in tips))
+
+    def test_year_flagged(self):
+        self.assertTrue(any("year" in w for w in passforge.find_patterns("Falcon2024!x")))
+
+    def test_audit_counts_without_echoing(self):
+        report = passforge.audit_passwords(
+            ["password", "P@ssw0rd!", "Xk9#mQ2$vL8!pR4&zW7@", "Xk9#mQ2$vL8!pR4&zW7@"])
+        self.assertEqual(report["total"], 4)
+        self.assertEqual(report["common_passwords"], 2)
+        self.assertEqual(report["reused_entries"], 2)
+        self.assertEqual(report["unique_passwords"], 3)
+        self.assertNotIn("Xk9#mQ2$vL8!pR4&zW7@", str(report))
+
+    def test_audit_strong_batch_grades_well(self):
+        report = passforge.audit_passwords(
+            ["Xk9#mQ2$vL8!pR4&zW7@", "Tr7!wQ9#zX2$mK5&vN8@"])
+        self.assertIn(report["grade"], ("A", "B"))
+        self.assertEqual(report["weak_or_worse"], 0)
+
+    def test_audit_empty_raises(self):
+        with self.assertRaises(ValueError):
+            passforge.audit_passwords(["", ""])
