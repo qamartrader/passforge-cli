@@ -46,6 +46,10 @@ python passforge.py check --json "your-password-here"
 
 # Passphrase from your own word list (one word per line)
 python passforge.py passphrase --wordlist my-words.txt
+
+# Audit a whole list at once (one password per line; never echoed back)
+python passforge.py audit my-passwords.txt
+python passforge.py audit --json < my-passwords.txt
 ```
 
 ## Why PassForge?
@@ -68,6 +72,11 @@ python passforge.py passphrase --wordlist my-words.txt
   entirely, and `--no-repeat` makes every character different while still
   covering lowercase, uppercase, digits and symbols. Excluding a whole
   pool is refused with a clear error instead of a silently weaker password.
+- **Batch audit, zero exposure** — `audit` grades a whole password list
+  (weak / fair / strong counts, reused entries, common and patterned
+  hits, one A–F grade) without ever printing a password. The checker
+  also sees through leet-speak (`P@ssw0rd!` is still `password`) and
+  flags years/dates attackers guess early.
 - **PINs that are not a joke** — `pin` never returns all-same digits,
   straight runs, or repeated blocks.
 - **Script-friendly** — `--json` on every command, `--version`, and
@@ -111,6 +120,17 @@ python passforge.py check "hunter2"
 #   ...
 ```
 
+### `audit`
+
+```bash
+python passforge.py audit my-passwords.txt
+# Batch audit: grade C (42 passwords, average score 2.1/4)
+#   weak or worse: 9   fair: 18   strong or better: 15
+#   reused entries: 6 of 42 (39 unique)
+#   common/leet-common: 3   guessable patterns: 11
+#   (passwords themselves are never printed)
+```
+
 ### `pin`
 
 ```bash
@@ -131,6 +151,7 @@ python -m unittest discover -s tests
 - [x] Custom word list for passphrases (`--wordlist`)
 - [x] JSON output for scripts (`--json`)
 - [x] Site-rule passwords (`--exclude`, `--no-repeat`)
+- [x] Batch audit (`audit`, passwords never echoed)
 - [ ] Bulk generation to a file
 - [ ] Optional breach check (k-anonymity, password never leaves the PC)
 

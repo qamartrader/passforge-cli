@@ -15,6 +15,7 @@ Examples:
     python passforge.py generate --copy --clear-after 30
     python passforge.py generate --json
     python passforge.py generate --exclude '@#"' --no-repeat
+    python passforge.py audit my-passwords.txt   # one per line, never echoed
 """
 
 import argparse
@@ -27,7 +28,7 @@ import subprocess
 import sys
 import time
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 # A small built-in word list for passphrases (easy to type, easy to remember).
 WORDS = [
@@ -179,7 +180,24 @@ def find_patterns(password):
             if block * (len(password) // size) == password[: size * (len(password) // size)]:
                 warnings.append("Repeats the same block over and over.")
                 break
+    if leet_normalized(password) in COMMON_PASSWORDS and low not in COMMON_PASSWORDS:
+        warnings.append("Leet-speak version of a common password (like 'p@ssw0rd') - attackers try those too.")
+    digits = "".join(c for c in password if c.isdigit())
+    if any(1900 <= int(digits[i:i + 4]) <= 2099 for i in range(len(digits) - 3)):
+        warnings.append("Contains a year/date - birthdays and anniversaries are guessed early.")
     return warnings
+
+
+LEET_MAP = str.maketrans({"@": "a", "4": "a", "8": "b", "3": "e", "6": "g",
+                          "1": "l", "!": "i", "0": "o", "$": "s", "5": "s",
+                          "7": "t", "2": "z"})
+
+
+def leet_normalized(password):
+    """Undo leet-speak and strip trailing digits/symbols, so 'P@ssw0rd!'
+    is recognised as the common password it really is."""
+    core = password.lower().rstrip("0123456789!@#$%^&*()-_=+[]{}<>?.,")
+    return core.translate(LEET_MAP)
 
 
 def crack_time_estimate(password):
@@ -268,6 +286,10 @@ def check_strength(password):
     tips = []
     if password.lower() in COMMON_PASSWORDS:
         return 0, "Very weak", ["This is one of the most common passwords. Change it now."]
+    if leet_normalized(password) in COMMON_PASSWORDS:
+        extra = [w for w in find_patterns(password) if "Leet-speak" not in w]
+        return 0, "Very weak", ["This is a common password in disguise - leet-speak "
+                                "or extra digits/symbols (like 'p@ssw0rd'). Change it now."] + extra
     if len(password) < 8:
         tips.append("Use at least 12 characters.")
     if not any(c.isupper() for c in password):
@@ -297,6 +319,41 @@ def check_strength(password):
     else:
         score, label = 4, "Excellent"
     return score, label, tips
+
+
+def audit_passwords(passwords):
+    """Audit a batch (e.g. an exported password list) without ever echoing
+    a password back: counts, reuse, common/patterned hits and one grade."""
+    entries = [p for p in passwords if p]
+    if not entries:
+        raise ValueError("no passwords to audit")
+    if len(entries) > 10000:
+        raise ValueError("audit is capped at 10000 passwords per run")
+    scores = [check_strength(p)[0] for p in entries]
+    seen = {}
+    for p in entries:
+        seen[p] = seen.get(p, 0) + 1
+    reused = sum(count for count in seen.values() if count > 1)
+    weak = sum(1 for sc in scores if sc <= 1)
+    average = sum(scores) / len(scores)
+    grade = ("A" if average >= 3.5 and not reused else
+             "B" if average >= 2.8 else
+             "C" if average >= 2.0 else
+             "D" if average >= 1.2 else "F")
+    return {
+        "total": len(entries),
+        "grade": grade,
+        "average_score": round(average, 2),
+        "weak_or_worse": weak,
+        "fair": sum(1 for sc in scores if sc == 2),
+        "strong_or_better": sum(1 for sc in scores if sc >= 3),
+        "reused_entries": reused,
+        "unique_passwords": len(seen),
+        "common_passwords": sum(1 for p in entries
+                                 if p.lower() in COMMON_PASSWORDS
+                                 or leet_normalized(p) in COMMON_PASSWORDS),
+        "patterned": sum(1 for p in entries if find_patterns(p)),
+    }
 
 
 def main(argv=None):
@@ -346,6 +403,11 @@ def main(argv=None):
     check.add_argument("password", help="The password to check (quote it)")
     check.add_argument("--json", action="store_true", help="Machine-readable JSON output")
 
+    audit = sub.add_parser("audit", help="Audit many passwords (one per line); passwords are never echoed")
+    audit.add_argument("file", nargs="?", default="-",
+                       help="File with one password per line, or '-' / omitted for stdin")
+    audit.add_argument("--json", action="store_true", help="Machine-readable JSON output")
+
     parser.add_argument("--version", action="version", version=f"PassForge {__version__}")
     args = parser.parse_args(argv)
 
@@ -376,6 +438,25 @@ def main(argv=None):
                   for _ in range(args.count)], "passphrase")
         elif args.command == "pin":
             emit([generate_pin(length=args.length) for _ in range(args.count)], "pin")
+        elif args.command == "audit":
+            if args.file == "-":
+                lines = sys.stdin.read().splitlines()
+            else:
+                with open(args.file, encoding="utf-8") as fh:
+                    lines = fh.read().splitlines()
+            report = audit_passwords([line.strip() for line in lines if line.strip()])
+            if args.json:
+                print(json.dumps({"tool": "passforge", "version": __version__, **report}))
+            else:
+                print(f"Batch audit: grade {report['grade']} "
+                      f"({report['total']} passwords, average score {report['average_score']}/4)")
+                print(f"  weak or worse: {report['weak_or_worse']}   fair: {report['fair']}   "
+                      f"strong or better: {report['strong_or_better']}")
+                print(f"  reused entries: {report['reused_entries']} of {report['total']} "
+                      f"({report['unique_passwords']} unique)")
+                print(f"  common/leet-common: {report['common_passwords']}   "
+                      f"guessable patterns: {report['patterned']}")
+                print("  (passwords themselves are never printed)")
         elif args.command == "check":
             score, label, tips = check_strength(args.password)
             bits = entropy_bits(args.password)
