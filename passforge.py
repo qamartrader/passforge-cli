@@ -16,9 +16,12 @@ Examples:
     python passforge.py generate --json
     python passforge.py generate --exclude '@#"' --no-repeat
     python passforge.py audit my-passwords.txt   # one per line, never echoed
+    python passforge.py breach          # opt-in leak check, hidden prompt
 """
 
 import argparse
+import getpass
+import hashlib
 import json
 import math
 import os
@@ -27,8 +30,9 @@ import string
 import subprocess
 import sys
 import time
+import urllib.request
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 # A small built-in word list for passphrases (easy to type, easy to remember).
 WORDS = [
@@ -356,10 +360,37 @@ def audit_passwords(passwords):
     }
 
 
+def breach_count(password, fetch=None, timeout=10):
+    """Opt-in Have I Been Pwned check using k-anonymity.
+
+    Only the first 5 hex chars of the SHA-1 hash leave this machine;
+    the password and full hash never do. Returns how many times the
+    password appears in known breaches (0 = not found).
+    """
+    digest = hashlib.sha1(password.encode("utf-8")).hexdigest().upper()
+    prefix, suffix = digest[:5], digest[5:]
+    if fetch is None:
+        def fetch(url):
+            req = urllib.request.Request(
+                url, headers={"User-Agent": f"PassForge/{__version__}"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read().decode("utf-8", "replace")
+    body = fetch(f"https://api.pwnedpasswords.com/range/{prefix}")
+    for line in body.splitlines():
+        tail, _, count = line.partition(":")
+        if tail.strip().upper() == suffix:
+            try:
+                return int(count.strip())
+            except ValueError:
+                return 0
+    return 0
+
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="passforge",
-        description="Generate strong passwords and passphrases, and check password strength. Runs fully offline.",
+        description="Generate strong passwords and passphrases, and check password strength. Offline by default; breach check is opt-in.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -407,6 +438,10 @@ def main(argv=None):
     audit.add_argument("file", nargs="?", default="-",
                        help="File with one password per line, or '-' / omitted for stdin")
     audit.add_argument("--json", action="store_true", help="Machine-readable JSON output")
+
+    breach = sub.add_parser("breach", help="Opt-in leak check (k-anonymity; password never sent)")
+    breach.add_argument("--json", action="store_true", help="Machine-readable JSON output")
+    breach.add_argument("--timeout", type=float, default=10, help="Network timeout seconds")
 
     parser.add_argument("--version", action="version", version=f"PassForge {__version__}")
     args = parser.parse_args(argv)
@@ -457,6 +492,23 @@ def main(argv=None):
                 print(f"  common/leet-common: {report['common_passwords']}   "
                       f"guessable patterns: {report['patterned']}")
                 print("  (passwords themselves are never printed)")
+        elif args.command == "breach":
+            password = getpass.getpass("Password (hidden, never sent): ")
+            if not password:
+                raise ValueError("empty password")
+            try:
+                count = breach_count(password, timeout=args.timeout)
+            except OSError as exc:
+                print(f"error: breach check unavailable ({exc})", file=sys.stderr)
+                return 3
+            if args.json:
+                print(json.dumps({"tool": "passforge", "version": __version__,
+                                  "breached": count > 0, "breach_count": count,
+                                  "method": "hibp-k-anonymity"}))
+            elif count:
+                print(f"BREACHED: seen {count:,} times in known leaks. Change it now, everywhere it was reused.")
+            else:
+                print("Not found in known breaches. Still use a unique password per site.")
         elif args.command == "check":
             score, label, tips = check_strength(args.password)
             bits = entropy_bits(args.password)

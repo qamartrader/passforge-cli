@@ -50,6 +50,10 @@ python passforge.py passphrase --wordlist my-words.txt
 # Audit a whole list at once (one password per line; never echoed back)
 python passforge.py audit my-passwords.txt
 python passforge.py audit --json < my-passwords.txt
+
+# Opt-in leak check: hidden prompt, only 5 hash chars leave your PC
+python passforge.py breach
+python passforge.py breach --json
 ```
 
 ## Why PassForge?
@@ -72,6 +76,10 @@ python passforge.py audit --json < my-passwords.txt
   entirely, and `--no-repeat` makes every character different while still
   covering lowercase, uppercase, digits and symbols. Excluding a whole
   pool is refused with a clear error instead of a silently weaker password.
+- **Breach check, privacy-first** — `breach` asks Have I Been Pwned via
+  k-anonymity: only the first 5 characters of the SHA-1 hash leave your
+  machine, never the password. Hidden prompt, so nothing lands in shell
+  history. Offline by default; this one command is opt-in.
 - **Batch audit, zero exposure** — `audit` grades a whole password list
   (weak / fair / strong counts, reused entries, common and patterned
   hits, one A–F grade) without ever printing a password. The checker
@@ -152,6 +160,7 @@ python -m unittest discover -s tests
 - [x] JSON output for scripts (`--json`)
 - [x] Site-rule passwords (`--exclude`, `--no-repeat`)
 - [x] Batch audit (`audit`, passwords never echoed)
+- [x] Opt-in breach check (`breach`, HIBP k-anonymity — password never sent)
 - [ ] Bulk generation to a file
 - [ ] Optional breach check (k-anonymity, password never leaves the PC)
 

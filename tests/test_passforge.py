@@ -150,3 +150,20 @@ class TestAuditAndLeet(unittest.TestCase):
     def test_audit_empty_raises(self):
         with self.assertRaises(ValueError):
             passforge.audit_passwords(["", ""])
+
+
+class TestBreach(unittest.TestCase):
+    def test_only_prefix_leaves_machine(self):
+        seen = {}
+        import hashlib
+        digest = hashlib.sha1(b"hunter2-example").hexdigest().upper()
+        def fake_fetch(url):
+            seen["url"] = url
+            return f"{digest[5:]}:42\n{'A'*35}:1\n"
+        self.assertEqual(passforge.breach_count("hunter2-example", fetch=fake_fetch), 42)
+        self.assertTrue(seen["url"].endswith("/range/" + digest[:5]))
+        self.assertNotIn(digest[5:], seen["url"])
+        self.assertNotIn("hunter2", seen["url"])
+
+    def test_not_found_is_zero(self):
+        self.assertEqual(passforge.breach_count("x", fetch=lambda url: "B"*35 + ":7\n"), 0)
